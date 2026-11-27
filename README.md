@@ -17,7 +17,7 @@ Dibangun dengan arsitektur modern **Python 3.10 + FastAPI + SQLAlchemy ORM + Pos
 3. **Autentikasi & Autorisasi Berbasis Peran (RBAC)**:
    - Sesi acak server dengan masa kedaluwarsa 8 jam dan cookie HttpOnly/Secure/SameSite.
    - **Peran Owner**: Kontrol penuh (input, lihat riwayat, cetak laporan mingguan/bulanan, backup JSON, pemulihan database, reset database, modifikasi data armada).
-   - **Peran Admin**: Terisolasi hanya untuk input transaksi harian dan melihat riwayat/dashboard. Tombol hapus dan kelola database dinonaktifkan.
+   - **Peran Admin**: Terisolasi hanya untuk input transaksi harian dan melihat riwayat/dashboard. Admin hanya dapat menghapus transaksi buatannya sendiri di hari yang sama; transaksi dari periode sebelumnya hanya dapat dihapus Owner. Kelola database (backup, pemulihan, reset) hanya untuk Owner.
 4. **Proteksi Injeksi & Serangan Web**:
    - Zero Raw SQL: 100% kueri dieksekusi melalui SQLAlchemy ORM Parameterized Statements (Kebal SQL Injection).
    - HTML Sanitization: Pembersihan karakter berbahaya (`<`, `>`, `"`, `'`, `&`) pada input keterangan dan penyewa (Anti Stored XSS).

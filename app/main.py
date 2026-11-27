@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -631,26 +632,31 @@ async def import_backup(
     raw_trucks = payload.get("trucks", [])
     raw_truck = payload.get("truck", {})
 
-    imported_count = 0
-    for t_data in raw_trx:
-        date_val = str(t_data.get("date", "")).strip()
-        type_val = str(t_data.get("type", "masuk")).strip()
-        cat_val = str(t_data.get("category", "Lain-lain")).strip()
-        try:
-            amt_val = float(t_data.get("amount", 0.0))
-        except (ValueError, TypeError):
-            amt_val = 0.0
+    if not isinstance(raw_trx, list):
+        raise HTTPException(status_code=400, detail="Field 'transactions' harus berupa daftar.")
 
-        if not date_val or amt_val <= 0:
-            continue
+    imported_count = 0
+    for idx, t_data in enumerate(raw_trx):
+        if not isinstance(t_data, dict):
+            raise HTTPException(status_code=400, detail=f"Transaksi ke-{idx + 1} tidak valid.")
+        try:
+            # Validasi + sanitasi via skema yang sama dengan input transaksi
+            # biasa: format & keberadaan tanggal, tipe, kategori, nominal,
+            # dan escape HTML pada description/penyewa/category (anti Stored XSS).
+            validated = TransactionCreate.model_validate(t_data)
+        except ValidationError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Transaksi ke-{idx + 1} tidak valid. Periksa tanggal (YYYY-MM-DD), tipe, kategori, dan nominalnya."
+            )
 
         trx = Transaction(
-            date=date_val,
-            type=type_val if type_val in ["masuk", "keluar"] else "masuk",
-            category=cat_val,
-            description=str(t_data.get("description", "")).strip(),
-            penyewa=str(t_data.get("penyewa", "")).strip(),
-            amount=amt_val,
+            date=validated.date,
+            type=validated.type,
+            category=validated.category,
+            description=validated.description or "",
+            penyewa=validated.penyewa or "",
+            amount=validated.amount,
             created_by_id=current_user.id,
             created_by_name=current_user.full_name
         )
@@ -661,48 +667,45 @@ async def import_backup(
         for rt in raw_trucks:
             if not isinstance(rt, dict) or not rt.get("nopol"):
                 continue
-            nopol_str = str(rt["nopol"]).strip().upper()
+            try:
+                # Sanitasi (escape HTML) + validasi tipe via skema armada.
+                truck_data = TruckSettingSchema.model_validate(rt)
+            except ValidationError:
+                raise HTTPException(status_code=400, detail="Data armada pada backup tidak valid.")
+            nopol_str = (truck_data.nopol or "").strip().upper()
             existing = db.query(TruckSetting).filter(TruckSetting.nopol == nopol_str).first()
             if not existing:
                 existing = TruckSetting()
                 db.add(existing)
             existing.nopol = nopol_str
-            existing.jenis = str(rt.get("jenis", "")).strip()
-            existing.kapasitas = str(rt.get("kapasitas", "")).strip()
+            existing.jenis = truck_data.jenis or ""
+            existing.kapasitas = truck_data.kapasitas or ""
             if rt.get("tahun"):
-                try:
-                    existing.tahun = int(rt["tahun"])
-                except (ValueError, TypeError):
-                    pass
-            existing.status = str(rt.get("status", "")).strip()
+                existing.tahun = truck_data.tahun
+            existing.status = truck_data.status or ""
             if "cicilan" in rt:
-                try:
-                    existing.cicilan = float(rt["cicilan"])
-                except (ValueError, TypeError):
-                    pass
+                existing.cicilan = truck_data.cicilan
     elif raw_truck and isinstance(raw_truck, dict):
+        try:
+            truck_data = TruckSettingSchema.model_validate(raw_truck)
+        except ValidationError:
+            raise HTTPException(status_code=400, detail="Data armada pada backup tidak valid.")
         truck = db.query(TruckSetting).first()
         if not truck:
             truck = TruckSetting()
             db.add(truck)
         if raw_truck.get("nopol"):
-            truck.nopol = str(raw_truck["nopol"]).strip().upper()
+            truck.nopol = (truck_data.nopol or "").strip().upper()
         if raw_truck.get("jenis"):
-            truck.jenis = str(raw_truck["jenis"]).strip()
+            truck.jenis = truck_data.jenis or ""
         if raw_truck.get("kapasitas"):
-            truck.kapasitas = str(raw_truck["kapasitas"]).strip()
+            truck.kapasitas = truck_data.kapasitas or ""
         if raw_truck.get("tahun"):
-            try:
-                truck.tahun = int(raw_truck["tahun"])
-            except (ValueError, TypeError):
-                pass
+            truck.tahun = truck_data.tahun
         if raw_truck.get("status"):
-            truck.status = str(raw_truck["status"]).strip()
+            truck.status = truck_data.status or ""
         if "cicilan" in raw_truck:
-            try:
-                truck.cicilan = float(raw_truck["cicilan"])
-            except (ValueError, TypeError):
-                pass
+            truck.cicilan = truck_data.cicilan
 
     db.commit()
     log_audit(db, request, "IMPORT_BACKUP", f"Dipulihkan {imported_count} transaksi", current_user)

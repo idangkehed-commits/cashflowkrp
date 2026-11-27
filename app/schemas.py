@@ -48,6 +48,17 @@ class TransactionCreate(BaseModel):
     penyewa: Optional[str] = Field(default="", max_length=150)
     amount: float = Field(..., gt=0, description="Nominal harus lebih dari Rp 0")
 
+    @field_validator("date")
+    @classmethod
+    def validate_real_date(cls, v: str) -> str:
+        # Pola regex di atas hanya memeriksa format; pastikan tanggalnya
+        # benar-benar ada di kalender (tolak mis. 2026-02-30 atau 2026-13-01).
+        try:
+            datetime.strptime(v, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("Tanggal tidak valid (format YYYY-MM-DD).")
+        return v
+
     @field_validator("category", "description", "penyewa")
     @classmethod
     def sanitize_strings(cls, v: Optional[str]) -> str:
